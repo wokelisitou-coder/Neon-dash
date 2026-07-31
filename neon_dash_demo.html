@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#09051c">
+<title>Neon Dash – Demo</title>
+<style>
+  :root { --glass: rgba(8,8,28,.72); --line: rgba(255,255,255,.18); }
+  * { box-sizing: border-box; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#080518; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  #wrap { width:100%; height:100%; position:relative; overflow:hidden; }
+  canvas { width:100%; height:100%; display:block; background:#0a0620; touch-action:none; }
+  #hud {
+    position:absolute; left:max(12px,env(safe-area-inset-left)); right:max(12px,env(safe-area-inset-right));
+    top:max(10px,env(safe-area-inset-top)); display:flex; justify-content:space-between; align-items:center;
+    color:white; font-weight:800; font-size:15px; text-shadow:0 2px 8px #000; pointer-events:none;
+  }
+  .pill { background:var(--glass); border:1px solid var(--line); border-radius:999px; padding:8px 12px; backdrop-filter:blur(8px); }
+  #controls { position:absolute; inset:0; pointer-events:none; }
+  .ctrl {
+    position:absolute; bottom:max(18px,env(safe-area-inset-bottom)); width:74px; height:74px; border-radius:50%;
+    border:1px solid rgba(255,255,255,.25); background:rgba(12,10,35,.58); color:#fff; font-size:30px; font-weight:900;
+    display:flex; align-items:center; justify-content:center; backdrop-filter:blur(8px); pointer-events:auto;
+    box-shadow:0 0 24px rgba(80,80,255,.2); touch-action:none;
+  }
+  #left { left:max(18px,env(safe-area-inset-left)); }
+  #right { left:104px; }
+  #jump { right:max(22px,env(safe-area-inset-right)); width:86px; height:86px; font-size:34px; }
+  #overlay {
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:24px;
+    background:linear-gradient(rgba(7,4,22,.55),rgba(7,4,22,.82)); color:white;
+  }
+  .card {
+    width:min(520px,92vw); border:1px solid rgba(255,255,255,.2); border-radius:24px; padding:24px;
+    background:rgba(9,7,30,.82); backdrop-filter:blur(14px); text-align:center; box-shadow:0 20px 80px #0008;
+  }
+  h1 { margin:0 0 8px; font-size:clamp(38px,9vw,72px); letter-spacing:-3px; line-height:.95; }
+  .neon { background:linear-gradient(90deg,#ff34d2,#7e6bff,#22e8ff); -webkit-background-clip:text; color:transparent; }
+  p { color:#d6d4eb; line-height:1.45; margin:10px 0 18px; }
+  button.start {
+    border:0; color:white; font-weight:900; font-size:18px; padding:14px 24px; border-radius:999px;
+    background:linear-gradient(90deg,#e530c5,#6155ff,#14bdd9); box-shadow:0 0 35px #8a3cff66;
+  }
+  .small { margin-top:14px; font-size:12px; opacity:.75; }
+  @media (pointer:fine) { .ctrl { opacity:.45; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="game"></canvas>
+<div id="hud">
+  <div class="pill" id="hearts">❤️❤️❤️</div>
+  <div class="pill">☕ <span id="coins">0</span>/8</div>
+</div>
+<div id="controls">
+  <div class="ctrl" id="left">◀</div>
+  <div class="ctrl" id="right">▶</div>
+  <div class="ctrl" id="jump">⬆</div>
+</div>
+<div id="overlay">
+  <div class="card">
+    <h1 class="neon">NEON DASH</h1>
+    <p>Springe durch die Anime‑Stadt, sammle 8 Kaffeebohnen und erreiche das Portal.</p>
+    <button class="start" id="startBtn">SPIEL STARTEN</button>
+    <div class="small">iPhone: Bildschirmtasten · Computer: Pfeiltasten oder A/D + Leertaste</div>
+  </div>
+</div>
+</div>
+
+<script>
+(() => {
+  const c = document.getElementById('game'), ctx = c.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const coinEl = document.getElementById('coins'), heartsEl = document.getElementById('hearts');
+  let W=0,H=0,dpr=1, running=false, won=false, last=0, camera=0;
+  const keys={left:false,right:false,jump:false};
+  let particles=[];
+
+  const levelW=3600;
+  const groundY=620;
+  const platforms=[
+    {x:0,y:620,w:650,h:100},{x:760,y:570,w:330,h:150},{x:1190,y:500,w:340,h:220},
+    {x:1620,y:590,w:380,h:130},{x:2110,y:520,w:300,h:200},{x:2490,y:450,w:310,h:270},
+    {x:2900,y:560,w:700,h:160},
+    {x:360,y:470,w:170,h:26},{x:880,y:410,w:160,h:26},{x:1330,y:350,w:170,h:26},
+    {x:1770,y:430,w:150,h:26},{x:2220,y:360,w:140,h:26},{x:2650,y:300,w:150,h:26}
+  ];
+  const coinsSeed=[
+    [430,420],[920,360],[1050,520],[1380,300],[1490,450],[1810,380],[2260,310],[2700,250]
+  ];
+  const enemiesSeed=[{x:900,y:525,a:820,b:1030},{x:1710,y:545,a:1650,b:1940},{x:3010,y:515,a:2950,b:3270}];
+  let player,coins,enemies;
+
+  function reset(){
+    player={x:90,y:500,w:42,h:72,vx:0,vy:0,onGround:false,health:3,inv:0,dir:1};
+    coins=coinsSeed.map(([x,y])=>({x,y,r:15,taken:false}));
+    enemies=enemiesSeed.map(e=>({...e,w:44,h:44,vx:1.25,alive:true}));
+    camera=0; won=false; particles=[]; updateHUD();
+  }
+  function updateHUD(){ coinEl.textContent=coins.filter(x=>x.taken).length; heartsEl.textContent='❤️'.repeat(player.health)+'🖤'.repeat(3-player.health); }
+
+  function resize(){
+    dpr=Math.min(devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+    c.width=W*dpr; c.height=H*dpr; c.style.width=W+'px'; c.style.height=H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  addEventListener('resize',resize); resize();
+
+  function bind(id,key){
+    const el=document.getElementById(id);
+    const down=e=>{e.preventDefault();keys[key]=true;};
+    const up=e=>{e.preventDefault();keys[key]=false;};
+    el.addEventListener('pointerdown',down); el.addEventListener('pointerup',up);
+    el.addEventListener('pointercancel',up); el.addEventListener('pointerleave',up);
+  }
+  bind('left','left'); bind('right','right'); bind('jump','jump');
+  addEventListener('keydown',e=>{ if(['ArrowLeft','a','A'].includes(e.key))keys.left=true; if(['ArrowRight','d','D'].includes(e.key))keys.right=true; if(['ArrowUp',' ','w','W'].includes(e.key))keys.jump=true; });
+  addEventListener('keyup',e=>{ if(['ArrowLeft','a','A'].includes(e.key))keys.left=false; if(['ArrowRight','d','D'].includes(e.key))keys.right=false; if(['ArrowUp',' ','w','W'].includes(e.key))keys.jump=false; });
+
+  function rects(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
+  function burst(x,y,ch='✦'){ for(let i=0;i<10;i++) particles.push({x,y,vx:(Math.random()-.5)*6,vy:(Math.random()-.8)*6,life:35,ch}); }
+
+  function physics(dt){
+    const s=Math.min(dt/16.67,1.8);
+    player.vx += ((keys.right?1:0)-(keys.left?1:0))*0.72*s;
+    player.vx *= Math.pow(.83,s); player.vx=Math.max(-6,Math.min(6,player.vx));
+    if(Math.abs(player.vx)>.2) player.dir=Math.sign(player.vx);
+    if(keys.jump && player.onGround){ player.vy=-13.5; player.onGround=false; keys.jump=false; }
+    player.vy += .72*s; player.vy=Math.min(18,player.vy);
+
+    const oldY=player.y;
+    player.x += player.vx*s; player.x=Math.max(0,Math.min(levelW-player.w,player.x));
+    player.y += player.vy*s; player.onGround=false;
+
+    for(const p of platforms){
+      if(player.x+player.w>p.x && player.x<p.x+p.w){
+        if(oldY+player.h<=p.y+8 && player.y+player.h>=p.y && player.vy>=0){
+          player.y=p.y-player.h; player.vy=0; player.onGround=true;
+        }
+      }
+    }
+    if(player.y>H+300){ damage(true); }
+
+    for(const coin of coins){
+      if(!coin.taken && Math.hypot(player.x+player.w/2-coin.x,player.y+player.h/2-coin.y)<42){
+        coin.taken=true; burst(coin.x,coin.y,'☕'); updateHUD();
+      }
+    }
+
+    for(const e of enemies){
+      if(!e.alive) continue;
+      e.x+=e.vx*s; if(e.x<e.a||e.x>e.b)e.vx*=-1;
+      if(rects(player,e)){
+        if(player.vy>2 && player.y+player.h<e.y+24){ e.alive=false; player.vy=-9; burst(e.x+20,e.y,'💥'); }
+        else if(player.inv<=0) damage(false);
+      }
+    }
+    if(player.inv>0) player.inv-=s;
+
+    const got=coins.filter(x=>x.taken).length;
+    if(got===coins.length && player.x>3400){
+      running=false; won=true;
+      overlay.style.display='flex';
+      overlay.querySelector('h1').textContent='LEVEL GESCHAFFT!';
+      overlay.querySelector('p').textContent='Du hast alle Kaffeebohnen gesammelt und das Portal erreicht.';
+      startBtn.textContent='NOCHMAL SPIELEN';
+    }
+
+    camera += ((player.x-W*.36)-camera)*.08;
+    camera=Math.max(0,Math.min(levelW-W,camera));
+    particles.forEach(p=>{p.x+=p.vx*s;p.y+=p.vy*s;p.vy+=.2*s;p.life-=s;});
+    particles=particles.filter(p=>p.life>0);
+  }
+
+  function damage(fall){
+    player.health--; updateHUD(); player.inv=90; burst(player.x,player.y,'✦');
+    if(player.health<=0){
+      running=false; overlay.style.display='flex';
+      overlay.querySelector('h1').textContent='GAME OVER';
+      overlay.querySelector('p').textContent='Die Neonstadt war diesmal stärker. Versuch es noch einmal.';
+      startBtn.textContent='NEU STARTEN';
+    } else {
+      player.x=Math.max(50,player.x-170); player.y=350; player.vx=0; player.vy=0;
+    }
+  }
+
+  function drawBackground(){
+    const g=ctx.createLinearGradient(0,0,0,H); g.addColorStop(0,'#12052d');g.addColorStop(.55,'#22104c');g.addColorStop(1,'#071126');
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    ctx.globalAlpha=.45;
+    for(let i=0;i<70;i++){ let x=(i*173-camera*.08)% (W+200)-100, y=(i*97)%Math.max(300,H*.65); ctx.fillStyle=i%3?'#8f6cff':'#ff52cf'; ctx.fillRect(x,y,2,2); }
+    ctx.globalAlpha=1;
+    const base=H*.72;
+    for(let i=0;i<32;i++){
+      const bw=70+(i%4)*25,bh=120+(i*53%260),x=i*130-(camera*.18%130);
+      ctx.fillStyle=i%2?'#0c1837':'#14113b';ctx.fillRect(x,base-bh,bw,bh);
+      for(let yy=base-bh+18;yy<base-10;yy+=24)for(let xx=x+12;xx<x+bw-8;xx+=22){ctx.fillStyle=((xx+yy+i)%5)?'#243b67':'#f953d8';ctx.fillRect(xx,yy,6,9);}
+    }
+    ctx.fillStyle='rgba(40,220,255,.12)';ctx.fillRect(0,base,W,5);
+  }
+
+  function drawWorld(){
+    ctx.save(); ctx.translate(-camera, H-groundY);
+    for(const p of platforms){
+      const grad=ctx.createLinearGradient(0,p.y,0,p.y+p.h);grad.addColorStop(0,'#28315b');grad.addColorStop(1,'#11182f');
+      ctx.fillStyle=grad;ctx.fillRect(p.x,p.y,p.w,p.h);
+      ctx.fillStyle='#5d48ff';ctx.fillRect(p.x,p.y,p.w,5);
+      ctx.fillStyle='rgba(255,44,205,.55)';ctx.fillRect(p.x,p.y+6,p.w,3);
+      for(let x=p.x+30;x<p.x+p.w-15;x+=70){ctx.fillStyle='#172544';ctx.fillRect(x,p.y+28,34,22);ctx.fillStyle='#39d9f0';ctx.fillRect(x+6,p.y+34,5,6);}
+    }
+    for(const coin of coins) if(!coin.taken){
+      ctx.save();ctx.translate(coin.x,coin.y);ctx.shadowBlur=18;ctx.shadowColor='#ffcf3c';ctx.fillStyle='#ffc83d';ctx.beginPath();ctx.arc(0,0,15,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.fillStyle='#3a2412';ctx.font='18px serif';ctx.textAlign='center';ctx.fillText('☕',0,6);ctx.restore();
+    }
+    for(const e of enemies) if(e.alive){
+      ctx.save();ctx.translate(e.x,e.y);ctx.fillStyle='#151326';ctx.beginPath();ctx.roundRect(0,0,e.w,e.h,13);ctx.fill();
+      ctx.fillStyle='#ff3dbd';ctx.fillRect(8,14,9,5);ctx.fillRect(27,14,9,5);ctx.strokeStyle='#705cff';ctx.strokeRect(0,0,e.w,e.h);ctx.restore();
+    }
+    // Portal
+    ctx.save();ctx.translate(3470,465);ctx.shadowBlur=35;ctx.shadowColor='#36e8ff';ctx.strokeStyle='#48eaff';ctx.lineWidth=9;ctx.beginPath();ctx.ellipse(0,55,33,78,0,0,Math.PI*2);ctx.stroke();ctx.strokeStyle='#ff43cc';ctx.lineWidth=3;ctx.stroke();ctx.restore();
+
+    // player
+    ctx.save();ctx.translate(player.x,player.y);
+    if(player.inv>0 && Math.floor(player.inv/5)%2===0)ctx.globalAlpha=.35;
+    if(player.dir<0){ctx.translate(player.w,0);ctx.scale(-1,1);}
+    // legs + shoes
+    ctx.fillStyle='#111625';ctx.fillRect(9,46,10,22);ctx.fillRect(25,46,10,22);
+    ctx.fillStyle='#f3f5ff';ctx.fillRect(4,64,18,8);ctx.fillRect(23,64,18,8);
+    // coat/body
+    ctx.fillStyle='#17172a';ctx.beginPath();ctx.roundRect(5,19,34,37,9);ctx.fill();
+    ctx.strokeStyle='#9066ff';ctx.lineWidth=2;ctx.stroke();
+    // head
+    ctx.fillStyle='#7a4028';ctx.beginPath();ctx.arc(22,14,13,0,Math.PI*2);ctx.fill();
+    // hair
+    ctx.fillStyle='#121018';for(let i=0;i<9;i++){ctx.beginPath();ctx.arc(10+i*3,3+(i%2)*2,5,0,Math.PI*2);ctx.fill();}
+    // eye
+    ctx.fillStyle='#fff';ctx.fillRect(27,13,5,3);
+    // chain
+    ctx.strokeStyle='#d6d7e6';ctx.beginPath();ctx.arc(22,30,8,0,Math.PI);ctx.stroke();
+    ctx.restore();
+
+    for(const p of particles){ctx.globalAlpha=Math.max(0,p.life/35);ctx.font='18px serif';ctx.fillText(p.ch,p.x,p.y);}
+    ctx.globalAlpha=1;ctx.restore();
+  }
+
+  function loop(t){
+    const dt=t-last;last=t;
+    if(running) physics(dt||16);
+    drawBackground(); drawWorld();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  startBtn.onclick=()=>{
+    reset(); overlay.style.display='none'; running=true; last=performance.now();
+    overlay.querySelector('h1').textContent='NEON DASH';
+    overlay.querySelector('p').textContent='Springe durch die Anime‑Stadt, sammle 8 Kaffeebohnen und erreiche das Portal.';
+  };
+  reset();
+})();
+</script>
+</body>
+</html>
